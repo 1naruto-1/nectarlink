@@ -75,8 +75,7 @@ pub struct Toast {
     pub actions: Vec<(String, String)>,
     /// `(action id, placeholder)` for an inline reply.
     pub reply: Option<(String, String)>,
-    /// No sound and no pop-up (straight to the notification center); a
-    /// call's notification (ringing, or with End) still pops up, quietly.
+    /// No sound. Calls and new photo or screenshot previews still pop up.
     pub silent: bool,
     /// A progress bar, updated in place with [`update_progress`].
     pub progress: Option<Progress>,
@@ -310,9 +309,7 @@ fn show_now(notifier: &ToastNotifier, toast: Toast, handler: &'static Handler) -
     let notification = ToastNotification::CreateToastNotification(&xml)?;
     notification.SetTag(&HSTRING::from(tag(&toast.key)))?;
     notification.SetGroup(&HSTRING::from(group(&toast.device)))?;
-    // Silent on the phone: straight to the notification center, no pop-up.
-    // A call's stays in sight: it's about something happening now.
-    notification.SetSuppressPopup(toast.silent && !toast.call && !ends_call(&toast))?;
+    notification.SetSuppressPopup(suppress_popup(&toast))?;
     if let Some(progress) = &toast.progress {
         notification.SetData(&progress_data(progress)?)?;
     }
@@ -424,6 +421,10 @@ pub const CALL_END: &str = "end";
 /// Whether it's about a call in progress (it has an End button).
 fn ends_call(toast: &Toast) -> bool {
     toast.actions.iter().any(|(id, _)| id == CALL_END)
+}
+
+fn suppress_popup(toast: &Toast) -> bool {
+    toast.silent && toast.device != crate::photos::TOAST_GROUP && !toast.call && !ends_call(toast)
 }
 
 /// The toast's XML (Windows toast schema). Without `sound`, it pops up
@@ -635,6 +636,26 @@ mod tests {
         assert!(xml.contains(r#"placement="appLogoOverride" hint-crop="circle""#), "{xml}");
         assert!(xml.contains(r#"Notification.Looping.Call" loop="true""#), "{xml}");
         XmlDocument::new().unwrap().LoadXml(&HSTRING::from(xml)).expect("well-formed XML");
+    }
+
+    #[test]
+    fn photo_previews_pop_up_quietly_without_unmuting_mirrored_notifications() {
+        let photo = Toast {
+            device: crate::photos::TOAST_GROUP.into(),
+            actions: vec![
+                (crate::photos::ACTION_SAVE.into(), "Save".into()),
+                (crate::photos::ACTION_COPY.into(), "Copy".into()),
+            ],
+            reply: None,
+            ..toast()
+        };
+        assert!(!suppress_popup(&photo));
+        let xml = toast_xml(&photo, true);
+        assert!(xml.contains(r#"<audio silent="true"/>"#));
+        assert!(xml.contains(r#"arguments="a:save""#));
+        assert!(xml.contains(r#"arguments="a:copy""#));
+        assert!(suppress_popup(&toast()));
+        assert!(!suppress_popup(&Toast { silent: false, ..toast() }));
     }
 
     #[test]
