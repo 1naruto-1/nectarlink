@@ -3,6 +3,23 @@
 use super::*;
 
 #[test]
+fn toast_copy_requests_a_clipboard_image_but_save_and_open_keep_the_original() {
+    assert_eq!(toast_formats(None), None);
+    assert_eq!(toast_formats(Some(ACTION_SAVE)), None);
+    let copy = toast_formats(Some(ACTION_COPY));
+    if cfg!(windows) {
+        let formats = copy.unwrap();
+        assert!(can_show("screenshot.png", &formats));
+        assert!(can_show("photo.JPG", &formats));
+        assert!(can_show("photo.jpeg", &formats));
+        assert!(!can_show("photo.HEIC", &formats));
+        assert!(!can_show("photo.heif", &formats));
+    } else {
+        assert_eq!(copy, None);
+    }
+}
+
+#[test]
 fn a_jpeg_made_to_show_a_photo_is_kept_apart_from_the_photo() {
     let windows: Vec<String> = ["bmp", "gif", "jpeg", "jpg", "png", "svg", "webp"].map(String::from).to_vec();
     let got = |name: &str| PathBuf::from(format!("C:/Users/me/Downloads/{name}"));

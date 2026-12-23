@@ -220,6 +220,12 @@ pub(crate) fn fingerprint_bytes(bytes: &[u8]) -> u64 {
     bytes.iter().fold(0xcbf2_9ce4_8422_2325, |hash, b| (hash ^ u64::from(*b)).wrapping_mul(0x0100_0000_01b3))
 }
 
+/// Windows decodes only PNG and JPEG for the clipboard. Let the phone convert
+/// other formats (such as HEIC) for Copy, never for Save or Open.
+pub(super) fn toast_formats(action: Option<&str>) -> Option<Vec<String>> {
+    (cfg!(windows) && action == Some(ACTION_COPY)).then(|| vec!["jpg".into(), "jpeg".into(), "png".into()])
+}
+
 /// The user clicked the notification (`action` None) or one of its buttons.
 pub fn on_toast(key: &str, action: Option<&str>) {
     let Some((device, photo_id)) = key.split_once(' ') else { return };
@@ -227,15 +233,22 @@ pub fn on_toast(key: &str, action: Option<&str>) {
     let intent = match action {
         None => Intent::Open { item_id: Some(photo_id.to_owned()) },
         Some(ACTION_SAVE) => Intent::ToastSave,
-        Some(ACTION_COPY) => {
-            Intent::Copy { item_id: Some(photo_id.to_owned()), notify_ui: false, rotation_quarter_turns: 0 }
-        }
+        Some(ACTION_COPY) => Intent::Copy {
+            item_id: Some(photo_id.to_owned()),
+            notify_ui: cfg!(windows),
+            rotation_quarter_turns: 0,
+        },
         Some(_) => return,
     };
     let Some(node) = core_host::node() else { return };
     let photo_id = photo_id.to_owned();
+    let formats = toast_formats(action);
     core_host::spawn(async move {
-        match node.fetch_photo(device, photo_id).await {
+        let result = match formats {
+            Some(formats) => node.fetch_photo_to_show(device, photo_id, formats).await,
+            None => node.fetch_photo(device, photo_id).await,
+        };
+        match result {
             Ok(transfer) => asked(transfer, intent),
             Err(Error::NotFound) => show_message(tr!("Photos", "That photo isn't on the phone anymore.")),
             Err(Error::Denied) => {
